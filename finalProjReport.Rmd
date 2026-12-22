@@ -1,0 +1,554 @@
+---
+title: "Final Project Report: Open Policing"
+author: "Nikolay Koltachev, Avi Keshari, Jack McAnulla, Cheng Long"
+date: "2026-05-07"
+output: html_document
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(infer)
+library(ggplot2)
+library(dplyr)
+library(googlesheets4)
+library(readr)
+
+dir <- "C:/Users/nik/OneDrive - University of Massachusetts/Documents/UMass/stats/stat_310/data/open policing data/"
+
+```
+
+
+
+
+
+  Hypothesis Testing: Is there a statistically significant difference in search rates between the states?
+To begin with our hypothesis testing, it is important to first state our null and alternative hypotheses. Because we are only comparing two individual states to each other at one time, we will have 3 null hypotheses and 3 alternative hypotheses, where we will test for significant divergence across all regions. What  stands for in this case is the population average search rate in each respective state/county. Our null hypotheses for all states/counties would state there is no difference between search rates for any two selected states/counties, and our alternative hypotheses would state that there is a difference. Below is a formalized version:
+H0: CA=PA  or  H0: CA-PA=0 
+Ha: CAPA or  H0: CA-PA0 
+(Above) This is for California (denoted by CA) versus Philadelphia County (denoted by PA).
+H0: CA=TX or  H0: CA-TX=0 
+Ha: CATX or  H0: CA-TX0 
+(Above) This is for California versus Texas (denoted by TX).
+H0: PA=TX or  H0: PA-TX=0 
+Ha: PATX or  H0: PA-TX0 
+(Above) This is for Philadelphia County versus Texas.
+	Now, the reason we use a two-tailed approach here is because there is no evidence in either direction that one state/county may have a higher search rate than another. Our test statistics (denoted by t) will use X, the mean search rate of a respective sample: 
+tCA-PA=XCA-XPA 
+(Above) This is for California (denoted by CA) versus Philadelphia County (denoted by PA).
+tCA-TX=XCA-XTX 
+(Above) This is for California versus Texas (denoted by TX).
+tPA-TX=XPA-XTX 
+(Above) This is for Philadelphia County versus Texas.
+	After defining our test statistics and computing our observed differences, we can move forward. 
+	We will now calculate the null distribution, which represents the range of values the null could take if it was true. Below are three graphs of null distributions for our respective states/counties, where the red line represents the observed test statistic:
+
+
+
+```{r data init}
+ca_data <- readRDS(dir, "wb225bk3255_ca_statewide_2023_01_26.rds")
+
+pa_data <- readRDS(dir, "yg821jf8611_pa_philadelphia_2020_04_01.rds")
+
+tx_data <- readRDS(dir, "yg821jf8611_tx_statewide_2020_04_01.rds")
+
+ca_data_search <- ca_data %>% 
+  mutate(state = "CA",
+         search = as.numeric(search_conducted == TRUE)) %>% 
+  select(state, search)
+
+pa_data_search <- pa_data %>% 
+  mutate(state = "PA",
+         search = as.numeric(search_conducted == TRUE)) %>% 
+  select(state, search)
+
+tx_data_search <- tx_data %>% 
+  mutate(state = "TX",
+         search = as.numeric(search_conducted == TRUE)) %>% 
+  select(state, search)
+
+combined_data_search <- bind_rows(ca_data_search, pa_data_search, tx_data_search)
+combined_data_search <- na.omit(combined_data_search)
+
+
+```
+
+
+```{r pair data func}
+
+two_tailed_test <- function(data, state1, state2, n_per_state = 25000, reps = 2000) {
+  
+  pair_data <- data %>%
+    filter(state %in% c(state1, state2))
+  
+  set.seed(1)
+  
+  pair_small <- pair_data %>%
+    group_by(state) %>%
+    sample_n(n_per_state) %>%
+    ungroup()
+  
+  obs_diff <- pair_small %>%
+    specify(search ~ state) %>%
+    calculate(stat = "diff in means", order = c(state1, state2))
+  
+  null_dist <- pair_small %>%
+    specify(search ~ state) %>%
+    hypothesize(null = "independence") %>%
+    generate(reps = reps, type = "permute") %>%
+    calculate(stat = "diff in means", order = c(state1, state2))
+  
+  p_val <- null_dist %>%
+    get_p_value(obs_stat = obs_diff, direction = "two-sided")
+  
+  list(
+    comparison = paste(state1, "vs", state2),
+    obs_diff   = obs_diff,
+    null_dist  = null_dist,
+    p_value    = p_val
+  )
+}
+
+```
+
+
+```{r compute diff}
+
+ca_pa <- two_tailed_test(combined_data_search, "CA", "PA")
+ca_pa
+
+ca_pa$null_dist %>%
+  visualize(bins = 30) +
+  shade_p_value(obs_stat = ca_pa$obs_diff, direction = "two-sided") +
+  labs(
+    title = "Two-Tailed Null Distribution (CA vs PA)",
+    x = "Difference in Mean Search Rates (CA - PA)",
+    y = "Count"
+  )
+
+ca_tx <- two_tailed_test(combined_data_search, "CA", "TX")
+ca_tx
+
+ca_tx$null_dist %>%
+  visualize(bins = 30) +
+  shade_p_value(obs_stat = ca_tx$obs_diff, direction = "two-sided") +
+  labs(
+    title = "Two-Tailed Null Distribution (CA vs TX)",
+    x = "Difference in Mean Search Rates (CA - TX)",
+    y = "Count"
+  )
+
+
+pa_tx <- two_tailed_test(combined_data_search, "PA", "TX")
+pa_tx
+
+pa_tx$null_dist %>%
+  visualize(bins = 30) +
+  shade_p_value(obs_stat = pa_tx$obs_diff, direction = "two-sided") +
+  labs(
+    title = "Two-Tailed Null Distribution (PA vs TX)",
+    x = "Difference in Mean Search Rates (PA - TX)",
+    y = "Count"
+  )
+
+```
+
+
+From the plotting of our null distributions, calculating our observed difference, and calculating our p-value, we can reject the three null hypotheses that we first stated. Therefore, we have sufficient evidence to say that the differences in search rates between California and Philadelphia county, California and Texas, and finally Philadelphia county and Texas all are statistically significant.
+
+
+
+Logistic Regression:
+After comparing overall search rates across California, Texas, and Philadelphia, we pooled all stops into a single dataset to examine a more granular question: across the full sample, is a driver’s race systematically associated with the likelihood that a traffic stop results in a search?
+Combining the data maximizes statistical power and allows us to estimate racial disparities in search probability using the largest possible sample from the Stanford Open Policing Project.
+We modeled the log‑odds that a stop ends in a search (search_conducted = 1) as a function of the driver’s race. The reference category is Asian/Pacific Islander. The logistic regression was fitted using glm() with family = binomial() on the complete dataset, which contains over 31 million stops after discarding one observation with missing race information.
+The equation is:
+log(p'1-p') = −3.9233 + 0.8621⋅Black + 0.9501⋅Hispanic + 0.2912⋅White + 0.0115⋅Other
+p’ denotes the estimated probability that a stop involves a search, and the racial indicators are 1 if the driver belongs to that group, and 0 if not.
+This table summarizes the estimated coefficients, odds ratios with 95% confidence intervals, and the average predicted probabilities. Odds ratios compare the odds of being searched for a given race to the baseline odds of the reference group.
+
+
+Relative to an Asian/Pacific Islander driver, the log‑odds of being searched increase by 0.95 for a Hispanic driver and by 0.86 for a Black driver. Translating these into odds ratios:
+Hispanic drivers have 2.59 times the odds of being searched (95% CI: 2.56–2.61).
+Black drivers have 2.37 times the odds (95% CI: 2.34–2.39).
+White drivers are associated with 1.34 times the odds (95% CI: 1.32–1.35).
+Drivers classified as “Other” show no statistically significant difference from the baseline (p=0.088), with the confidence interval for the odds ratio spanning 1.
+
+An Asian/Pacific Islander driver has an estimated search probability of only 1.94%. For a Black driver, this probability rises to 4.47% (a 2.53 percentage‑point increase), and for a Hispanic driver it climbs further to 4.87% (a 2.93 percentage‑point increase). White drivers fall in between at 2.58%, while the “Other” category is essentially indistinguishable from the baseline at 1.96%.
+Although our logistic regression provides evidence that race is associated with search probability, we would be remiss to not mention that this model does not account for potential confounding variables like the reason for the stop, temporal factors, location, or driver behavior. Since the model isolates race, the estimates may capture unmeasured risk factors rather than a direct racial effect. Furthermore, pooling the data assumes geographic uniformity, even though practices likely differ across jurisdictions. A natural extension would be to model a multiple logistic regression incorporating state indicators and contextual features to see if search rate disparities persist. Such an analysis would clarify whether these gaps are artifacts of spatial variance or specific stop circumstances.
+Since our data looks at the full population of recorded state police traffic stops in California and Texas plus police traffic stops in Philadelphia County, confidence intervals are not necessary for finding differences  in the proportion of hispanics vs. whites searched during traffic stops in these regions. Because we have census data for these populations, we already know the true difference in search rate. However, if we are willing to treat our combined data as a representative sample of traffic stops across the United States, then we can ask: how should we construct a confidence interval for the difference in search rates between Hispanic and White drivers?
+
+```{r logistic_regression}
+
+model_logistic_search <- glm(
+search_conducted ~ subject_race,
+data = data_ca,
+family = binomial()
+)
+
+# Model summary
+summary(model_logistic_search)
+
+# Odds ratios
+odds_ratios <- exp(coef(model_logistic_search))
+print(odds_ratios)
+
+# 95% confidence intervals
+odds_ratio_ci <- exp(cbind(
+Odds_Ratio = coef(model_logistic_search),
+confint.default(model_logistic_search)
+))
+
+print(odds_ratio_ci)
+
+# Mean probabilities by race
+prob_df <- data.frame(
+subject_race = model_logistic_search$model$subject_race,
+predicted_probability = fitted(model_logistic_search)
+)
+
+prob_df <- aggregate(
+predicted_probability ~ subject_race,
+data = prob_df,
+FUN = mean
+)
+
+print(prob_df)
+
+# Plot
+library(ggplot2)
+
+ggplot(prob_df,
+aes(x = subject_race,
+y = predicted_probability)) +
+geom_bar(stat = "identity") +
+ylab("Predicted Probability of Search") +
+xlab("Subject Race") +
+ggtitle("Predicted Probability of Search by Race") +
+theme_minimal()
+```
+
+
+Methods for constructing Confidence Intervals:
+We compare four widely-used methods for constructing confidence intervals for proportions: Wald, Wilson, Agresti-Coull, and Clopper Pearson. Using a 95% confidence level, we can evaluate how well they perform using our data. By simulating 500 samples using two different sampling conditions, we can find each confidence interval method’s average coverage and width to find which one would be best to estimate the true difference in search rate between hispanic and white drivers during traffic stops across the United States. 
+Small Sample: 50 Hispanic drivers and 100 White drivers per sample
+Large Sample: 5000 Hispanic drivers and 10,000 White drivers per sample
+Using the observed difference in the combined dataset as the true difference in search rate across the United States, we constructed 500 confidence intervals for each sample size condition and recorded two metrics: coverage (proportion of intervals that contained the true difference), and width (how wide the confidence intervals were, on average). A well-performing confidence interval should have coverage close to the 95% confidence level while having as narrow width as possible. Note that the observed difference in search rate (Hispanic - White) for the combined dataset was 0.0171.
+
+```{r load-and-filter}
+combined_data <- readRDS("C:/Users/Jack/Desktop/STAT_310/data/combined_data.rds")
+
+df_sub <- combined_data |>
+  filter(subject_race %in% c("hispanic", "white")) |>
+  mutate(searched = as.numeric(search_conducted))
+
+hisp_vec  <- df_sub$searched[df_sub$subject_race == "hispanic"]
+white_vec <- df_sub$searched[df_sub$subject_race == "white"]
+true_diff <- mean(hisp_vec, na.rm = TRUE) - mean(white_vec, na.rm = TRUE)
+
+z <- qnorm(0.975)
+B <- 500
+```
+
+```{r ci-functions}
+simulate_cis <- function(n_hisp, n_white) {
+  set.seed(42)
+  map_dfr(1:B, function(i) {
+    samp_h <- sample(hisp_vec,  size = n_hisp,  replace = TRUE)
+    samp_w <- sample(white_vec, size = n_white, replace = TRUE)
+
+    ph <- mean(samp_h); xh <- sum(samp_h)
+    pw <- mean(samp_w); xw <- sum(samp_w)
+    diff_hat <- ph - pw
+
+    # Wald
+    se_wald  <- sqrt(ph*(1-ph)/n_hisp + pw*(1-pw)/n_white)
+    wald_lo  <- diff_hat - z*se_wald
+    wald_hi  <- diff_hat + z*se_wald
+
+    # Wilson
+    cw_h <- (ph + z^2/(2*n_hisp)) / (1 + z^2/n_hisp)
+    mw_h <- z * sqrt(ph*(1-ph)/n_hisp + z^2/(4*n_hisp^2)) / (1 + z^2/n_hisp)
+    cw_w <- (pw + z^2/(2*n_white)) / (1 + z^2/n_white)
+    mw_w <- z * sqrt(pw*(1-pw)/n_white + z^2/(4*n_white^2)) / (1 + z^2/n_white)
+    wilson_lo <- (cw_h - cw_w) - sqrt(mw_h^2 + mw_w^2)
+    wilson_hi <- (cw_h - cw_w) + sqrt(mw_h^2 + mw_w^2)
+
+    # Agresti-Coull
+    nt_h <- n_hisp + z^2; nt_w <- n_white + z^2
+    pht  <- (xh + z^2/2) / nt_h; pwt <- (xw + z^2/2) / nt_w
+    se_ac <- sqrt(pht*(1-pht)/nt_h + pwt*(1-pwt)/nt_w)
+    ac_lo <- (pht - pwt) - z*se_ac
+    ac_hi <- (pht - pwt) + z*se_ac
+
+    # Clopper-Pearson
+    cp_h_lo <- qbeta(0.025, xh,     n_hisp - xh + 1)
+    cp_h_hi <- qbeta(0.975, xh + 1, n_hisp - xh)
+    cp_w_lo <- qbeta(0.025, xw,     n_white - xw + 1)
+    cp_w_hi <- qbeta(0.975, xw + 1, n_white - xw)
+
+    tibble(
+      sample = i,
+      method = c("Wald", "Wilson", "Agresti-Coull", "Clopper-Pearson"),
+      lo     = c(wald_lo, wilson_lo, ac_lo, cp_h_lo - cp_w_hi),
+      hi     = c(wald_hi, wilson_hi, ac_hi, cp_h_hi - cp_w_lo),
+      hit    = c(
+        true_diff >= wald_lo   & true_diff <= wald_hi,
+        true_diff >= wilson_lo & true_diff <= wilson_hi,
+        true_diff >= ac_lo     & true_diff <= ac_hi,
+        true_diff >= (cp_h_lo - cp_w_hi) & true_diff <= (cp_h_hi - cp_w_lo)
+      )
+    )
+  }) |>
+    mutate(
+      width  = hi - lo,
+      method = factor(method, levels = c("Wald", "Wilson",
+                                         "Agresti-Coull", "Clopper-Pearson"))
+    )
+}
+
+plot_cis <- function(cis, title) {
+  cis |>
+    ggplot(aes(y = sample)) +
+    geom_segment(aes(x = lo, xend = hi, yend = sample, color = hit),
+                 linewidth = 0.5, alpha = 0.8) +
+    geom_vline(xintercept = true_diff, color = "#378ADD",
+               linewidth = 0.8, linetype = "dashed") +
+    scale_color_manual(values = c("TRUE" = "#1D9E75", "FALSE" = "#E24B4A"),
+                       labels = c("TRUE" = "Hit", "FALSE" = "Miss")) +
+    facet_wrap(~method, ncol = 4) +
+    labs(title = title,
+         x = "Difference in search rates (Hispanic - White)",
+         y = "Sample", color = NULL) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom",
+          panel.grid.minor = element_blank(),
+          strip.text = element_text(face = "bold"))
+}
+
+summarize_results <- function(df, label) {
+  df |>
+    group_by(method) |>
+    summarize(Coverage  = round(mean(hit),   4),
+              Avg_Width = round(mean(width),  4),
+              .groups = "drop") |>
+    mutate(Sample = label)
+}
+```
+
+```{r ci-plots}
+cis_small <- simulate_cis(n_hisp = 50,   n_white = 100)
+cis_large <- simulate_cis(n_hisp = 5000, n_white = 10000)
+
+plot_cis(cis_small, "Small sample: n_hisp = 50, n_white = 100")
+plot_cis(cis_large, "Large sample: n_hisp = 5000, n_white = 10000")
+```
+
+```{r tables}
+summary_both <- bind_rows(
+  summarize_results(cis_small, "Small (n_hisp=50, n_white=100)"),
+  summarize_results(cis_large, "Large (n_hisp=5000, n_white=10000)")
+)
+
+summary_both |>
+  select(Sample, method, Coverage) |>
+  pivot_wider(names_from = method, values_from = Coverage) |>
+  knitr::kable(caption = "Simulated coverage at 95% nominal level")
+
+summary_both |>
+  select(Sample, method, Avg_Width) |>
+  pivot_wider(names_from = method, values_from = Avg_Width) |>
+  knitr::kable(caption = "Average interval width at 95% confidence level")
+```
+
+```{r sampling-distribution}
+set.seed(42)
+small_diffs <- B
+large_diffs <- B
+
+for (i in seq_len(B)) {
+  small_diffs[i] <- mean(sample(hisp_vec, 50,    replace = TRUE)) -
+                    mean(sample(white_vec, 100,   replace = TRUE))
+  large_diffs[i] <- mean(sample(hisp_vec, 5000,  replace = TRUE)) -
+                    mean(sample(white_vec, 10000, replace = TRUE))
+}
+
+bind_rows(
+  tibble(diff = small_diffs, n = "Small (n_hisp=50, n_white=100)"),
+  tibble(diff = large_diffs, n = "Large (n_hisp=5000, n_white=10000)")
+) |>
+  mutate(n = factor(n, levels = c("Small (n_hisp=50, n_white=100)",
+                                   "Large (n_hisp=5000, n_white=10000)"))) |>
+  ggplot(aes(x = diff)) +
+  geom_histogram(bins = 20, fill = "#B4B2A9", color = "white") +
+  geom_vline(xintercept = true_diff, color = "#E24B4A",
+             linewidth = 1, linetype = "dashed") +
+  facet_wrap(~n, ncol = 2, scales = "free") +
+  labs(title = "Sampling distribution of difference in proportions",
+       subtitle = "Red dashed line = true difference",
+       x = "Difference in search rates (Hispanic - White)",
+       y = "Count") +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(),
+        strip.text = element_text(face = "bold"))
+```
+
+
+Chi-Square Goodness of Fit Test:
+Statistical Metrics
+
+
+P-Value
+2.2e-16
+Chi-Squared Statistic (X2)
+105,479
+Confidence Interval
+0.02094366 - 0.02122699
+
+
+The chi-square analysis provided strong statistical evidence that search rates differed significantly across racial and ethnic groups within the Stanford Open Policing dataset. The chi-square statistic of 105479 is extremely large, indicating that the observed search frequencies were largely different from what would be expected if race and ethnicity were unrelated to the likelihood of being searched. Combined with the extremely small p-value of 2.2 × 10^-16, the results indicate overwhelming evidence against the null hypothesis of equal search rates across groups. In practical terms, this means the observed differences in the data are highly unlikely to have occurred by random chance alone. Instead, the results suggest that race and ethnicity are strongly associated with differing search outcomes during traffic stops in California, Texas, and Pennsylvania. Because the dataset included a very large sample size, the chi-square test was especially useful for detecting these disparities and supporting the conclusion that the observed patterns may reflect broader trends in policing practices across the United States.
+
+```{r chi square setup}
+#Setup
+pa <- readRDS("../data/yg821jf8611_pa_philadelphia_2020_04_01.rds")
+ma <- readRDS("../data/yg821jf8611_ma_statewide_2020_04_01.rds")
+ca <- readRDS("../data/wb225bk3255_ca_statewide_2023_01_26.rds")
+
+pa_small <- pa %>%
+  select(subject_race, search_conducted)
+ma_small <- ma %>%
+  select(subject_race, search_conducted)
+ca_small <- ca %>%
+  select(subject_race, search_conducted)
+
+combined_data <- bind_rows(pa_small, ma_small, ca_small)
+head(combined_data)
+
+combined_data %>%
+  count(subject_race, search_conducted)
+```
+
+
+
+```{r chi square}
+#Chi Square Goodness of Fit TEst
+combined_clean <- combined_data %>%
+  filter(!is.na(subject_race),
+         !is.na(search_conducted)) %>%
+  mutate(
+    race_group = if_else(subject_race == "hispanic",
+                         "Hispanic",
+                         "Non-Hispanic"))
+tbl <- table(combined_clean$race_group,
+             combined_clean$search_conducted)
+tbl
+chisq.test(tbl)
+```
+
+```{r confidence interval}
+#Confidence Interval
+summary_tbl <- combined_clean %>%
+  group_by(race_group) %>%
+  summarize(
+    searched = sum(search_conducted),
+    total = n())
+
+summary_tbl
+prop.test(
+  x = summary_tbl$searched,
+  n = summary_tbl$total,
+  conf.level = 0.95)
+```
+
+```{r chi square graph}
+#Graph
+plot_data <- combined_clean %>%
+  group_by(race_group, search_conducted) %>%
+  summarize(count = n(), .groups = "drop") %>%
+  group_by(race_group) %>%
+  mutate(proportion = count / sum(count))
+
+# Grouped proportional bar chart
+ggplot(plot_data,
+       aes(x = race_group,
+           y = proportion,
+           fill = search_conducted)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(
+    labels = percent_format(accuracy = 1)
+  ) +
+  labs(
+    title = "Proportion of Searches by Race Group",
+    x = "Race Group",
+    y = "Percent of Stops",
+    fill = "Search Done"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    axis.title = element_text(face = "bold"),
+    legend.title = element_text(face = "bold")
+  )
+```
+
+
+
+```{r init texas stop times}
+library(dplyr)
+library(ggplot2)
+
+data <- readRDS("../data/yg821jf8611_ma_statewide_2020_04_01.rds")
+
+plot <- data %>%
+  count(subject_race) %>%
+  ggplot(aes(x = subject_race, y = n, fill = subject_race)) +
+  geom_col(show.legend = FALSE) +
+  scale_fill_brewer(palette = "Set2") +  # nicer color palette
+  labs(
+    x = "Ethnicity",
+    y = "Number of Observations",
+    title = "Counts of Each Ethnicity"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)  # rotate labels
+  )
+
+print(plot)
+
+```
+
+```{r texas graph}
+
+library(dplyr)
+library(ggplot2)
+
+texas <- readRDS("../data/yg821jf8611_tx_statewide_2020_04_01.rds")
+
+# convert seconds → hours
+texas$time_hours <- texas$time / 3600
+
+# convert to integer hour bins
+texas$hour_bin <- floor(texas$time_hours)
+
+# filter to 1–24 hours
+texas_filtered <- texas %>%
+  filter(hour_bin >= 1 & hour_bin <= 24)
+
+# histogram
+ggplot(texas_filtered, aes(x = hour_bin)) +
+  geom_histogram(
+    breaks = seq(1, 24, by = 1),
+    color = "black",
+    fill = "grey"
+  ) +
+  scale_x_continuous(breaks = 1:24) +
+  labs(
+    x = "Hour (1–24)",
+    y = "Count",
+    title = "Stop Times by Hour (1–24)"
+  ) +
+  theme_minimal()
+```
